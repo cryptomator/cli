@@ -10,6 +10,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.ConsoleAppender;
 import ch.qos.logback.core.spi.ContextAwareBase;
 import org.fusesource.jansi.AnsiConsole;
+import org.slf4j.LoggerFactory;
 
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
@@ -18,6 +19,23 @@ import java.util.concurrent.atomic.AtomicReference;
 public class LogbackConfigurator extends ContextAwareBase implements Configurator {
 
     public static final AtomicReference<LogbackConfigurator> INSTANCE = new AtomicReference<>();
+
+    /**
+     * Configures logback without relying on the {@link Configurator} ServiceLoader SPI.
+     * The SPI registration is dropped from the native image, because during image building it causes
+     * logback to be initialized at build time, which trips GraalVM's "System.out was changed" check.
+     */
+    public static void ensureConfigured() {
+        if (INSTANCE.get() != null) {
+            return;
+        }
+        // logback initializes itself lazily, before our own configuration can run. Silence its
+        // reflection-based fallback configuration, which only produces "status" noise inside the image.
+        System.setProperty("logback.statusListenerClass", "ch.qos.logback.core.status.NopStatusListener");
+        var context = (LoggerContext) LoggerFactory.getILoggerFactory();
+        context.reset();
+        new LogbackConfigurator().configure(context);
+    }
 
     private static final Map<String, Level> DEFAULT_LOG_LEVELS = Map.of( //
             Logger.ROOT_LOGGER_NAME, Level.INFO, //
@@ -33,13 +51,21 @@ public class LogbackConfigurator extends ContextAwareBase implements Configurato
 
     @Override
     public ExecutionStatus configure(LoggerContext context) {
+        if (INSTANCE.get() != null) {
+            // already configured, e.g. explicitly via ensureConfigured()
+            return ExecutionStatus.DO_NOT_INVOKE_NEXT_IF_ANY;
+        }
         var encoder = new PatternLayoutEncoder();
         encoder.setContext(context);
-        encoder.setPattern("[%thread] %highlight(%-5level) %cyan(%logger{15}) - %msg %n");
+        var nativeImage = System.getProperty("org.graalvm.nativeimage.imagecode") != null;
+        encoder.setPattern(nativeImage ? "[%thread] %-5level %logger{15} - %msg %n" //
+                : "[%thread] %highlight(%-5level) %cyan(%logger{15}) - %msg %n");
         encoder.start();
 
-        // installed directly, because logback's ConsoleAppender.setWithJansi is deprecated and its replacement, JansiConsoleAppender, only supports org.jline's jansi-core
-        AnsiConsole.systemInstall();
+        // Keep upstream's direct Jansi setup for the JVM; native executables cannot replace System.out with Jansi.
+        if (!nativeImage) {
+            AnsiConsole.systemInstall();
+        }
 
         var stdout = new ConsoleAppender<ILoggingEvent>();
         stdout.setContext(context);
