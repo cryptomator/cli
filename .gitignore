@@ -26,3 +26,6 @@ dependency-reduced-pom.xml
 # mvn versions:set backup
 pom.xml.versionsBackup
 .vscode/
+
+# local build environment
+.env

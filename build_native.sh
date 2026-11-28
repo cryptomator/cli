@@ -17,7 +17,7 @@ EXTRA_CP=""
 if [ -f "${METADATA_B64}" ]; then
   METADATA_ROOT="$(dirname "${OUTPUT}")/native-metadata"
   mkdir -p "${METADATA_ROOT}/META-INF/native-image/org.cryptomator/cli"
-  base64 -d "${METADATA_B64}" | gzip -dc > "${METADATA_ROOT}/META-INF/native-image/org.cryptomator/cli/reachability-metadata.json"
+  base64 -d < "${METADATA_B64}" | gzip -dc > "${METADATA_ROOT}/META-INF/native-image/org.cryptomator/cli/reachability-metadata.json"
   EXTRA_CP=":${METADATA_ROOT}"
 fi
 
