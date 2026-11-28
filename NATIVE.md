@@ -118,15 +118,30 @@ image.
 - `list-mounters` reports all three mount providers.
 - `unlock` with `FallbackMounter` serves `PUT`/`GET`/`MKCOL`/`PROPFIND` correctly, with
   payloads byte-identical on read-back.
-- `unlock` with `LinuxFuseMountProvider` loads `libfuse3`, builds the `fuse_operations` struct,
-  registers the upcall stubs, and reaches `fuse_mount`. It then fails with
-  `fusermount3: mount failed: Operation not permitted` — exactly the same failure as the JVM
-  build on the same host, which has no `CAP_SYS_ADMIN`. No native-image specific FUSE defect
-  is observable; a real mount was not possible in the build container.
+- `unlock` with `LinuxFuseMountProvider` was exercised end to end inside a privileged
+  `linux/arm64` container (`ubuntu:24.04`, `libfuse3` 3.14.0, `/dev/fuse` available): mount,
+  `ls`, `mkdir`, `write`, read-back and graceful unmount all succeed. The JVM build behaves
+  identically in the same container.
+
+### Native-image FUSE fix: forced single-threaded loop
+
+GraalVM Native Image cannot service libfuse upcalls from the native threads created by
+libfuse's multithreaded event loop (`fuse_loop_mt`). The mount point is established, but the
+first filesystem operation (`ls`/`readdir`) hangs forever in kernel D state and no log output
+is produced — the Java upcall stub never returns. This is a Substrate-VM limitation with
+upcalls originating from arbitrary native pthreads (HotSpot handles this fine), reproducible
+with both native-image 25.0.2 and 25.0.5.1, and is **not** present in the JVM build.
+
+`MountSetup.prepareMountBuilder` therefore appends the `-s` flag (libfuse single-threaded
+loop) automatically when running in a native image with the `LinuxFuseMountProvider`. This
+routes FUSE callbacks through the mounting Java thread, where the upcall works. Passing
+`-s` only affects that mounter; WebDAV, WinFsp, macFUSE and FUSE-T are untouched. The JVM
+build never receives the flag, so its default multithreaded loop stays in place.
 
 ## Known limitations
 
-- FUSE mounting could not be exercised end to end here, only up to the `fuse_mount` syscall.
+- FUSE runs single-threaded in the native image (forced `-s`). Correctness is unaffected, but
+  concurrent FUSE throughput is lower than the JVM build's multithreaded loop.
 - The image is 50 MB, ~8 MB of which exists only to make the optional FUSE path reachable.
   Dropping the jfuse reachability entries yields a ~42 MB binary that can do everything except
   FUSE.
