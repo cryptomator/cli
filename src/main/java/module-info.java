@@ -1,6 +1,3 @@
-import ch.qos.logback.classic.spi.Configurator;
-import org.cryptomator.cli.LogbackConfigurator;
-
 open module org.cryptomator.cli {
     requires org.cryptomator.cryptofs;
     requires org.cryptomator.frontend.fuse;
@@ -12,5 +9,5 @@ open module org.cryptomator.cli {
     requires ch.qos.logback.classic;
     requires org.cryptomator.cryptolib;
 
-    provides Configurator with LogbackConfigurator;
+    provides java.nio.file.spi.FileSystemProvider with org.cryptomator.cli.LazyCryptoFileSystemProvider;
 }
