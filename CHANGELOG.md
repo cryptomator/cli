@@ -8,6 +8,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The changelog starts with version 0.6.2.
 Changes to prior versions can be found on the [Github release page](https://github.com/cryptomator/cli/releases).
 
+## [Unreleased]
+
+### Changed
+
+* Update org.cryptomator:cryptofs from 2.8.0 to 2.12.1
+* Update org.cryptomator:webdav-nio-adapter from 2.0.10 to 3.0.3
+* Update org.cryptomator:fuse-nio-adapter from 5.0.5 to 7.0.1
+* Update org.slf4j:slf4j-api from 2.0.17 to 2.0.20
+* Update ch.qos.logback:logback-* from 1.5.18 to 1.6.8
+* Update org.fusesource.jansi:jansi from 2.4.1 to 2.4.3
+* Update build JDK from 24.0.0+36 to 26.0.2.1+1
+
+### Security
+
+* Fix deserialization vulnerabilities CVE-2026-9828 and CVE-2026-10532 in logback
+
 ## [0.6.2] - 2025-04-10
 
 ### Changed
