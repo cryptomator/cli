@@ -19,7 +19,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
-          java-version: '26'
+          java-version: '27'
           distribution: 'temurin'
       - name: Build and Test
         run: ./mvnw -B verify

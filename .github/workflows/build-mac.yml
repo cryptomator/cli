@@ -77,8 +77,7 @@ permissions:
   contents: read # Releases are published with CRYPTOBOT_RELEASE_TOKEN, not GITHUB_TOKEN
 
 env:
-  JAVA_DIST: 'temurin'
-  JAVA_VERSION: '26.0.2.1+1'
+  JAVA_VERSION: '27.0.1.1+4'
   VERSION_NUM: ${{ inputs.semVerNum || '99.99.99' }}
   REVISION_NUM: ${{ inputs.revisionNum || '0' }}
   VERSION_SUFFIX: ${{ inputs.semVerSuffix || '' }}
@@ -97,9 +96,11 @@ jobs:
           - os: macos-latest
             architecture: arm64
             xcode-path: /Applications/Xcode_26.6.app
+            java-dist: 'temurin'
           - os: macos-15-intel
             architecture: x64
             xcode-path: /Applications/Xcode_16.app
+            java-dist: 'zulu' # Temurin ships no macOS x64 builds since JDK 27
     runs-on: ${{ matrix.os }}
     env:
       ARTIFACT_NAME: cryptomator-cli-${{ inputs.semVerNum || '99.99.99' }}${{ inputs.semVerSuffix || '' }}-mac-${{ matrix.architecture }}.zip
@@ -110,7 +111,7 @@ jobs:
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: ${{ env.JAVA_VERSION }}
-          distribution: ${{ env.JAVA_DIST }}
+          distribution: ${{ matrix.java-dist }}
       - name: Set version
         run: ./mvnw versions:set -DnewVersion="${VERSION_NUM}${VERSION_SUFFIX}"
       - name: Run maven

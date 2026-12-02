@@ -10,7 +10,7 @@ permissions:
 
 env:
   JAVA_DIST: 'temurin'
-  JAVA_VERSION: '26.0.2.1+1'
+  JAVA_VERSION: '27.0.1.1+4'
 
 defaults:
   run:

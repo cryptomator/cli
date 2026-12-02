@@ -18,7 +18,7 @@ Changes to prior versions can be found on the [Github release page](https://gith
 * Update org.slf4j:slf4j-api from 2.0.17 to 2.0.20
 * Update ch.qos.logback:logback-* from 1.5.18 to 1.6.8
 * Update org.fusesource.jansi:jansi from 2.4.1 to 2.4.3
-* Update build JDK from 24.0.0+36 to 26.0.2.1+1
+* Update build JDK from 24.0.0+36 to 27.0.1.1+4 (Zulu instead of Temurin on macOS x64)
 
 ### Security
 
