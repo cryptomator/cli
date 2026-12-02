@@ -1,7 +1,7 @@
 --verbose
 --module-path "${JAVA_HOME}/jmods"
 --output target/runtime
---add-modules java.base,java.compiler,java.naming,java.xml
+--add-modules java.base,java.compiler,java.naming,java.net.http,java.xml
 --strip-native-commands
 --no-header-files
 --no-man-pages

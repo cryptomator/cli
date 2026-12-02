@@ -9,6 +9,7 @@ import ch.qos.logback.classic.spi.ConfiguratorRank;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.ConsoleAppender;
 import ch.qos.logback.core.spi.ContextAwareBase;
+import org.fusesource.jansi.AnsiConsole;
 
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
@@ -37,8 +38,10 @@ public class LogbackConfigurator extends ContextAwareBase implements Configurato
         encoder.setPattern("[%thread] %highlight(%-5level) %cyan(%logger{15}) - %msg %n");
         encoder.start();
 
+        // installed directly, because logback's ConsoleAppender.setWithJansi is deprecated and its replacement, JansiConsoleAppender, only supports org.jline's jansi-core
+        AnsiConsole.systemInstall();
+
         var stdout = new ConsoleAppender<ILoggingEvent>();
-        stdout.setWithJansi(true);
         stdout.setContext(context);
         stdout.setName("STDOUT");
         stdout.setEncoder(encoder);
