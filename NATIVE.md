@@ -132,11 +132,16 @@ is produced — the Java upcall stub never returns. This is a Substrate-VM limit
 upcalls originating from arbitrary native pthreads (HotSpot handles this fine), reproducible
 with both native-image 25.0.2 and 25.0.5.1, and is **not** present in the JVM build.
 
-`MountSetup.prepareMountBuilder` therefore appends the `-s` flag (libfuse single-threaded
-loop) automatically when running in a native image with the `LinuxFuseMountProvider`. This
-routes FUSE callbacks through the mounting Java thread, where the upcall works. Passing
-`-s` only affects that mounter; WebDAV, WinFsp, macFUSE and FUSE-T are untouched. The JVM
-build never receives the flag, so its default multithreaded loop stays in place.
+`MountSetup.prepareMountBuilder` therefore prepends the `-s` flag (libfuse single-threaded
+loop) automatically when running in a native image with any jfuse-based mounter — every mount
+provider shipped by `fuse-nio-adapter` lives in `org.cryptomator.frontend.fuse.mount` and
+selects its loop the same way (`fuse_loop_mt` unless `-s` is in the mount flags), on libfuse
+(Linux), macFUSE and FUSE-T (macOS) and WinFsp (Windows) alike. This routes FUSE callbacks
+through the mounting Java thread, where the upcall works. WebDAV mounts never receive the flag,
+and the JVM build is untouched, so its default multithreaded loop stays in place.
+
+Only the Linux path could be exercised end to end here; the macOS and Windows branches are
+covered by the same code path but have not been verified on real hardware.
 
 ## Known limitations
 
