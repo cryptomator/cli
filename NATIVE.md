@@ -15,7 +15,7 @@ export PATH="$JAVA_HOME/bin:$PATH"
 ./target/cryptomator-cli --help
 ```
 
-Output: `target/cryptomator-cli`, a single ~50 MB executable with no JVM dependency.
+Output: `target/cryptomator-cli`, a single ~45 MB executable with no JVM dependency.
 The intermediate fat jar is `target/cli-0.7.0-SNAPSHOT-native-bundle.jar`.
 
 Runtime requirements for the produced binary are the same as for the JVM build, minus the JVM:
@@ -80,15 +80,16 @@ instead: build-time initialization hygiene, SPI registration, and reachability m
 Build flags used:
 
 ```bash
-native-image -cp <fat-jar> -o <binary> -J-Xmx2600m -Ob \
+native-image -cp <fat-jar> -o <binary> -J-Xmx2600m -O2 -march=armv8.1-a+aes \
   -H:+UnlockExperimentalVMOptions -H:+ForeignAPISupport \
   -H:+ReportExceptionStackTraces --enable-native-access=ALL-UNNAMED \
   --initialize-at-build-time=org.cryptomator.cli.LazyCryptoFileSystemProvider \
   org.cryptomator.cli.CryptomatorCli
 ```
 
-`-Ob` (optimise for size) keeps the image around 50 MB; `-O2` or `-O3` grow it by 10–20 MB
-for an unmeasurable gain on an I/O bound tool. Peak build memory stays under ~3 GB.
+`-march=armv8.1-a+aes` only applies to AArch64 (see below); on AMD64 the default `x86-64-v3`
+already covers AES-NI. `-O2` yields a 45 MB image here — `-Ob` came out slightly larger (48 MB)
+and no faster on the crypto path. Peak build memory stays under ~3 GB.
 
 ## Measurements
 
@@ -101,7 +102,7 @@ Same host, 2 vCPU, 4 GB, 512 KiB random payloads over the loopback WebDAV mount,
 | Peak RSS for `--version` | 20 MB | 125–127 MB |
 | WebDAV write, 10 files × 512 KiB | 285–307 ms | 230–527 ms |
 | WebDAV read, 10 files × 512 KiB | 270–279 ms | 202–213 ms |
-| Distribution size | one 50 MB binary | 44 KB jar + 18 MB modules + 0.7 MB libs |
+| Distribution size | one 45 MB binary | 44 KB jar + 18 MB modules + 0.7 MB libs |
 
 Startup and resident memory are the real wins (25× faster start, ~6× smaller footprint at
 rest). Steady-state throughput is unchanged within noise, as expected: the crypto and virtual
@@ -143,14 +144,45 @@ and the JVM build is untouched, so its default multithreaded loop stays in place
 Only the Linux path could be exercised end to end here; the macOS and Windows branches are
 covered by the same code path but have not been verified on real hardware.
 
+### AArch64 needs `-march=...+aes`
+
+The default AArch64 target of native-image is `armv8.1-a`, which does **not** imply the crypto
+extensions. Without them AES/GCM falls back to a software implementation and the binary moves
+data at ~42 MB/s while pinning one core, instead of ~550 MB/s. `build_native.sh` therefore adds
+`-march=armv8.1-a+aes` on AArch64 (override with `NATIVE_MARCH=`). `+aes` is supported by every
+ARMv8.1+ server core; `NATIVE_MARCH=native` is faster still but ties the binary to the build
+host's CPU. On AMD64 nothing changes: the default `x86-64-v3` already enables AES-NI/PCLMUL.
+
+## Performance
+
+Measured in a 10 vCPU `linux/arm64` VM (`ubuntu:24.04`, libfuse 3.14, page cache dropped before
+every read), same vault, same 64 MiB file, one run per cell after a warm-up read:
+
+| workload | JVM, `fuse_loop_mt` | JVM, `-s` | native `-s`, default march | native `-s`, `+aes` |
+|---|---|---|---|---|
+| 64 MiB sequential read | 0.12 s (538 MB/s) | 0.11 s (604 MB/s) | 1.55 s (41 MB/s) | 0.10 s (550 MB/s) |
+| 512 MiB, 8 readers in parallel | 0.41 s (1.24 GB/s) | 0.79 s (648 MB/s) | 12.5 s (39 MB/s) | 0.80 s (640 MB/s) |
+
+Reading of this table:
+
+- The forced `-s` is cheap: ~1.0× on a single stream, ~2× with eight concurrent readers. Metadata
+  and small-file operations are unaffected (500 × 4 KiB writes: 0.51 s native vs 1.00 s JVM).
+- The `-march` gap was worth 11-13×, i.e. far more than the loop ever costs. It is a build flag
+  issue, not a runtime limitation.
+- A native image can only use the cores it is given work for: with `-s` all FUSE requests are
+  serviced by one thread, so parallel readers see ~1 core of throughput where the JVM build's
+  multithreaded loop spreads them out.
+
 ## Known limitations
 
-- FUSE runs single-threaded in the native image (forced `-s`). Correctness is unaffected, but
-  concurrent FUSE throughput is lower than the JVM build's multithreaded loop.
-- The image is 50 MB, ~8 MB of which exists only to make the optional FUSE path reachable.
-  Dropping the jfuse reachability entries yields a ~42 MB binary that can do everything except
+- FUSE runs single-threaded in the native image (forced `-s`). Correctness is unaffected;
+  concurrent FUSE throughput tops out around one core's worth (~650 MB/s on the test machine)
+  where the JVM build's multithreaded loop scales further.
+- The image is 45 MB, ~8 MB of which exists only to make the optional FUSE path reachable.
+  Dropping the jfuse reachability entries yields a ~37 MB binary that can do everything except
   FUSE.
 - Native Image still keeps the `java.security` providers, so the binary is not hardened
   against memory forensics in the way a Rust implementation could be; decrypted data lives in
   ordinary heap. That limitation is inherited from the Java design, not introduced by AOT.
-- The image is bound to x86_64 Linux; other platforms need their own build host.
+- The image is bound to the platform and CPU baseline it was built for (Linux x86_64 or aarch64
+  here); other platforms need their own build host, and a `+aes` binary needs an ARMv8.1+ core.
