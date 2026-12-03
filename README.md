@@ -7,6 +7,15 @@ This is a minimal command-line application that unlocks a single vault of vault 
 
 ## Download and Usage
 
+### Windows (Scoop)
+
+```powershell
+scoop bucket add cryptomator-cli https://github.com/cryptomator/cli
+scoop install cryptomator-cli
+```
+
+### Manual Download
+
 Download the zip file via [GitHub Releases](https://github.com/cryptomator/cli/releases) and unzip it to your desired directory, e.g.
 
 ```shell
