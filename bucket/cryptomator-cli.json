@@ -1,0 +1,26 @@
+{
+  "version": "0.6.2",
+  "description": "Minimal command-line application that unlocks and mounts Cryptomator vaults.",
+  "homepage": "https://github.com/cryptomator/cli",
+  "license": {
+    "identifier": "AGPL-3.0-only",
+    "url": "https://github.com/cryptomator/cli/blob/develop/LICENSE.txt"
+  },
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/cryptomator/cli/releases/download/0.6.2/cryptomator-cli-0.6.2-win-x64.zip",
+      "hash": "52498fe6c0a02f76216fa801a1a114de064b4364702e51548585355fdf8b0a66"
+    }
+  },
+  "extract_dir": "cryptomator-cli",
+  "bin": "cryptomator-cli.exe",
+  "notes": "For native filesystem mounting on Windows, install WinFsp (https://winfsp.dev/). Without WinFsp, you can use the WebDAV FallbackMounter.",
+  "checkver": "github",
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/cryptomator/cli/releases/download/$version/cryptomator-cli-$version-win-x64.zip"
+      }
+    }
+  }
+}
