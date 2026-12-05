@@ -173,11 +173,42 @@ Reading of this table:
   serviced by one thread, so parallel readers see ~1 core of throughput where the JVM build's
   multithreaded loop spreads them out.
 
+### On a small real server (3 vCPU, Ampere Neoverse-N1)
+
+Native images get picked for machines that have little to spare, so the numbers were re-measured
+on a 3 vCPU / 16 GiB Oracle A1 instance (Ampere Altra, `aes` + `pmull`), with the JVM build as a
+control. Same vault, same 256 MiB file, page cache dropped, median of five runs after warm-up:
+
+| workload / metric | native `-s` | JVM, `fuse_loop_mt` | JVM, `-s` |
+|---|---|---|---|
+| sequential read | 417 MB/s | 749-815 MB/s | 651 MB/s |
+| 8 readers in parallel | 415 MB/s | 686-907 MB/s | 503 MB/s |
+| cores used, 8 readers | **0.96** | 2.25 | 1.49 |
+| peak RSS | **136 MB** | 336 MB | 336 MB |
+| `--version`, cold | 0.01 s | 0.91 s | 0.80 s |
+| mount ready | 1.1 s | 2.3 s | 2.4 s |
+| threads while mounted | 6 | 33 | 23 |
+
+Two things stand out:
+
+- The native binary **never exceeds one core**. Eight concurrent readers still average 0.96 cores,
+  and idle CPU is exactly zero (the loop blocks in `poll`), so on a three-core box it can occupy at
+  most a third of the machine and leaves the rest to other services. Peak RSS stayed at 136 MB even
+  after writing 3000 small files and re-reading the directory - nothing grows over time.
+- Per-core crypto throughput is lower than HotSpot's on this core: 417 MB/s per core against about
+  690 MB/s. The binary does contain `aese`/`aesmc`/`pmull` (210/195/69 instructions), so AES is
+  hardware-accelerated; the gap sits in the GCM driver, which HotSpot intrinsifies further than
+  GraalVM does on AArch64. On Apple silicon the two builds landed within 5% of each other, so this
+  is a server-core effect rather than a general property.
+
+Net effect on such a machine: about half the throughput of the JVM build, in exchange for a third
+of the cores, 40% of the memory and near-instant start-up.
+
 ## Known limitations
 
 - FUSE runs single-threaded in the native image (forced `-s`). Correctness is unaffected;
-  concurrent FUSE throughput tops out around one core's worth (~650 MB/s on the test machine)
-  where the JVM build's multithreaded loop scales further.
+  concurrent FUSE throughput tops out around one core's worth (~650 MB/s on Apple silicon,
+  ~420 MB/s on a Neoverse-N1 core) where the JVM build's multithreaded loop scales further.
 - The image is 45 MB, ~8 MB of which exists only to make the optional FUSE path reachable.
   Dropping the jfuse reachability entries yields a ~37 MB binary that can do everything except
   FUSE.
