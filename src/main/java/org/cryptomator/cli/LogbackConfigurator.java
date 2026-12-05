@@ -34,7 +34,9 @@ public class LogbackConfigurator extends ContextAwareBase implements Configurato
         System.setProperty("logback.statusListenerClass", "ch.qos.logback.core.status.NopStatusListener");
         var context = (LoggerContext) LoggerFactory.getILoggerFactory();
         context.reset();
-        new LogbackConfigurator().configure(context);
+        var configurator = new LogbackConfigurator();
+        configurator.setContext(context);
+        configurator.configure(context);
     }
 
     private static final Map<String, Level> DEFAULT_LOG_LEVELS = Map.of( //
