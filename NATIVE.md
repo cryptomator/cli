@@ -4,9 +4,18 @@ This document describes how this fork builds a self-contained native binary of t
 GraalVM Native Image, which upstream build steps are involved, why the upstream
 `feature/native-cli` branch was not reused, and what the resulting binary can and cannot do.
 
-Target: `x86_64 Linux`, GraalVM Community JDK 25 (`native-image` 25.0.5.1), JDK 25 toolchain.
+> [!IMPORTANT]
+> The rebased branch inherits upstream's JDK 27 target and runtime dependencies.
+> Running the Native Image step on this branch requires a Native Image toolchain
+> compatible with JDK 27 bytecode. The JDK 25 toolchain below cannot build it.
+> Native reachability metadata, WebDAV and FUSE have not been revalidated against
+> the new dependency set. The earlier test results and benchmarks describe the
+> JDK 25 prototype, not this branch.
 
-## Quick start
+## Quick start for the historical JDK 25 prototype
+
+Target: Linux, GraalVM Community on JDK 25. These commands are for the
+[original prototype revision](https://github.com/yuyu1025/cli/commit/a8d2387e88d3c272d952ee64c196a1a603ff0f3d).
 
 ```bash
 export JAVA_HOME=/path/to/graalvm-community-25
@@ -29,7 +38,7 @@ Runtime requirements for the produced binary are the same as for the JVM build, 
 Upstream experimented with this and parked it ("currently on hold") on GraalVM 22, where the
 Foreign Function API in Native Image lacked `Arena.ofShared` and upcall handlers, which jfuse
 needs. That branch also depends on a patched `cryptofs` 2.8.0-SNAPSHOT, JDK 22 and GraalVM 22,
-so it does not apply to the current `develop` tree (JDK 25, `cryptofs` 2.8.0 release, jfuse 0.7.3).
+so it did not apply to the JDK 25 prototype (`cryptofs` 2.8.0, jfuse 0.7.3).
 
 GraalVM 25 does support upcalls on x64 Linux and does not require a shared arena in the jfuse
 version used here, so the FFI path works without the upstream `cryptofs` patch. What was needed
