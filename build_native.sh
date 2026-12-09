@@ -17,17 +17,18 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 METADATA_B64="${HERE}/src/main/resources/META-INF/native-image/org.cryptomator/cli/reachability-metadata.json.gz.b64"
 EXTRA_CP=""
 
-# AArch64 default is armv8.1-a, which does *not* imply the crypto extensions. Without them the
-# AES/GCM path falls back to a software implementation: measured 42 MB/s instead of 550 MB/s
-# through the FUSE mount. +aes is supported by every ARMv8.1+ server core.
-# Distinguish an unset NATIVE_MARCH (apply the AArch64 default) from an explicitly empty
-# NATIVE_MARCH= (omit -march and use native-image's built-in default).
+# AArch64 default is armv8.1-a, and AMD64 default is x86-64-v3; NEITHER enables hardware
+# AES/CLMUL crypto extensions. Without them AES-GCM falls back to software (~40-60 MiB/s per core
+# instead of >500 MiB/s). Use armv8.1-a+aes on AArch64 and haswell (= x86-64-v3 + AES + CLMUL)
+# on AMD64. Distinguish an unset NATIVE_MARCH (apply the architecture default) from an explicitly
+# empty NATIVE_MARCH= (omit -march and use native-image's built-in default).
 if [ "${NATIVE_MARCH+x}" = "x" ]; then
   MARCH="${NATIVE_MARCH}"
 else
   MARCH=""
   case "$(uname -m)" in
     aarch64|arm64) MARCH="armv8.1-a+aes" ;;
+    x86_64|amd64)  MARCH="haswell" ;;
   esac
 fi
 

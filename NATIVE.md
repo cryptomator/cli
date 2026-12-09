@@ -92,11 +92,12 @@ instead: build-time initialization hygiene, SPI registration, and reachability m
 | `MissingForeignRegistrationError: Cannot perform downcall with leaf type (long,long,int)int` | Foreign descriptors must be declared explicitly in Native Image until the API stabilises | Collect them with `native-image-agent` on the JVM and merge into `reachability-metadata.json` |
 | FUSE mount hangs in kernel `D` state on first access without `-s` | On `libfuse >= 3.12`, `FuseMountImpl.loop()` calls `fuse_loop_cfg_create` (`() -> void*`) and `fuse_loop_cfg_set_clone_fd`/`fuse_loop_cfg_set_max_threads` (`(void*, jint) -> void`). Missing those downcall descriptors threw `MissingForeignRegistrationError` inside `Fuse`'s `ExecutorService` `FutureTask` after `fuse_mount()` had already mounted `/dev/fuse`, leaving `jfuse_mount_probe` blocked in kernel `D` state with no log output | Register the missing downcall descriptors in `reachability-metadata.json`; remove the forced `-s` workaround |
 | `MalformedURLException: Accessing a URL protocol that was not enabled` (`http`) on WebDAV `unlock` | `webdav-nio-adapter`'s `AbstractMountBuilder` validates `volumeId` and loopback host via `new URL("http", ...)` and Native Image disables the `http` URL stream handler by default | Pass `--enable-url-protocols=http` to `native-image` in `build_native.sh` |
+| Software AES-GCM (~35 MiB/s) on AMD64 under default `-march=x86-64-v3` | GraalVM's `x86-64-v3` baseline omits `AES` and `CLMUL` (`objdump` confirms 0 `aesenc`/`pclmulqdq` instructions) | Default to `-march=haswell` (`x86-64-v3 + AES + CLMUL`, 277 hardware crypto instructions) on AMD64 in `build_native.sh` |
 
 Build flags used:
 
 ```bash
-native-image -cp <fat-jar> -o <binary> -J-Xmx2600m -O2 -march=armv8.1-a+aes \
+native-image -cp <fat-jar> -o <binary> -J-Xmx2600m -O2 -march=<arch-default> \
   -H:+UnlockExperimentalVMOptions -H:+ForeignAPISupport \
   -H:+ReportExceptionStackTraces --enable-url-protocols=http \
   --enable-native-access=ALL-UNNAMED \
@@ -104,9 +105,9 @@ native-image -cp <fat-jar> -o <binary> -J-Xmx2600m -O2 -march=armv8.1-a+aes \
   org.cryptomator.cli.CryptomatorCli
 ```
 
-`-march=armv8.1-a+aes` only applies to AArch64 (see below); on AMD64 the default `x86-64-v3`
-already covers AES-NI. `-O2` yields a 45 MB image here — `-Ob` came out slightly larger (48 MB)
-and no faster on the crypto path. Peak build memory stays under ~3 GB.
+`build_native.sh` selects `-march=armv8.1-a+aes` on AArch64 and `-march=haswell` on AMD64 (see
+below). `-O2` yields a 59–62 MB image here (with full FUSE reachability) and peak build memory
+stays under ~3 GB.
 
 ## Measurements
 
@@ -179,72 +180,82 @@ Verified caveats for multithreaded FUSE in GraalVM 25:
 - Only the Linux path was exercised end to end here; the macOS and Windows foreign descriptors are
   registered from jfuse's bindings but have not been verified on real hardware.
 
-### AArch64 needs `-march=...+aes`
+### Hardware AES/CLMUL needs explicit `-march` on both AArch64 and AMD64
 
-The default AArch64 target of native-image is `armv8.1-a`, which does **not** imply the crypto
-extensions. Without them AES/GCM falls back to a software implementation and the binary moves
-data at ~42 MB/s while pinning one core, instead of ~550 MB/s. `build_native.sh` therefore adds
-`-march=armv8.1-a+aes` on AArch64 (override with e.g. `NATIVE_MARCH=armv8.1-a`, or set
-`NATIVE_MARCH=` to omit `-march` and use `native-image`'s default). `+aes` is supported by every
-ARMv8.1+ server core; `NATIVE_MARCH=native` is faster still but ties the binary to the build
-host's CPU. On AMD64 nothing changes: the default `x86-64-v3` already enables AES-NI/PCLMUL.
+Neither Native Image default enables hardware AES-GCM instructions:
+
+- **AArch64** defaults to `armv8.1-a`, which omits `AES`/`PMULL` (~41 MiB/s software AES instead of
+  >550 MiB/s). `build_native.sh` defaults to `-march=armv8.1-a+aes`, supported by every ARMv8.1+
+  server core.
+- **AMD64** defaults to `x86-64-v3`, which per `native-image -march=list` omits `AES` and `CLMUL`
+  (`objdump` shows 0 `aesenc`/`pclmulqdq` instructions; measured 35–37 MiB/s on a Xeon Gold 6148).
+  `build_native.sh` defaults to `-march=haswell`, which is strictly `x86-64-v3 + AES + CLMUL` (277
+  `aesenc`/`pclmulqdq` instructions; 672 MiB/s on the same host, a 19× gain).
+
+Both defaults can be overridden with `NATIVE_MARCH=<target>` (e.g. `NATIVE_MARCH=native`), or set
+`NATIVE_MARCH=` explicitly to omit `-march` and use `native-image`'s built-in default.
 
 ## Performance
 
-Measured in a 10 vCPU `linux/arm64` VM (`ubuntu:24.04`, libfuse 3.14, page cache dropped before
-every read), same vault, same 64 MiB file, one run per cell after a warm-up read:
+Re-measured end to end with the JDK 25 prototype (`a8d2387` + current `MountSetup.java`,
+`reachability-metadata.json.gz.b64`, and `build_native.sh`) on GraalVM CE 25.0.2 and
+`libfuse 3.16.2` across three hosts (x86_64 server, ARM64 server, and Apple Silicon ARM64 VM).
+All three used the same benchmark script: `tmpfs`-backed vault so cloud block-storage IOPS do not
+mask crypto/FUSE CPU throughput, kernel FUSE page cache dropped (`/proc/sys/vm/drop_caches`) before
+every read, two warm-up passes, median of five read runs / three write runs, CPU cores from
+`/proc/<pid>/stat`, and peak RSS from `VmHWM`.
 
-| workload | JVM, `fuse_loop_mt` | JVM, `-s` | native `-s`, default march | native `-s`, `+aes` |
+### 1. Linux `x86_64` — 2 vCPU Intel Xeon Gold 6148, 7.8 GiB RAM (`-march=haswell`)
+
+Control with default `-march=x86-64-v3` (0 `aesenc`/`pclmulqdq` instructions): 37.3 MiB/s sequential
+read, 35.0 MiB/s parallel read. With `-march=haswell` (277 hardware crypto instructions):
+
+| workload / metric | native `fuse_loop_mt` | native `-s` | JVM `fuse_loop_mt` | JVM `-s` |
 |---|---|---|---|---|
-| 64 MiB sequential read | 0.12 s (538 MB/s) | 0.11 s (604 MB/s) | 1.55 s (41 MB/s) | 0.10 s (550 MB/s) |
-| 512 MiB, 8 readers in parallel | 0.41 s (1.24 GB/s) | 0.79 s (648 MB/s) | 12.5 s (39 MB/s) | 0.80 s (640 MB/s) |
+| `--version`, cold | **8.4 ms** | 8.4 ms | 451.8 ms | 451.8 ms |
+| mount ready | **0.69 s** | 0.62 s | 5.32 s | 3.76 s |
+| FUSE `1×64 MiB` seq read | **435.3 MiB/s** (1.02 cores) | 476.8 MiB/s (0.92 cores) | 412.1 MiB/s (1.66 cores) | 513.0 MiB/s (1.07 cores) |
+| FUSE `8×64 MiB` par read | **672.3 MiB/s** (1.46 cores) | 446.1 MiB/s (0.97 cores) | 730.7 MiB/s (1.43 cores) | 731.7 MiB/s (0.98 cores) |
+| FUSE `8×32 MiB` par write | **482.6 MiB/s** (1.62 cores) | 302.3 MiB/s (0.99 cores) | 416.7 MiB/s (1.72 cores) | 343.4 MiB/s (1.62 cores) |
+| FUSE peak RSS (`VmHWM`) / threads | **121 MiB** / 15 | 121 MiB / 5 | 349 MiB / 31 | 339 MiB / 21 |
+| WebDAV `8×64 MiB` par GET | **564.3 MiB/s** (122 MiB) | — | 755.0 MiB/s (273 MiB) | — |
 
-Reading of this table:
+### 2. Linux `aarch64` — 3 vCPU Ampere Neoverse-N1, 16.5 GiB RAM (`-march=armv8.1-a+aes`)
 
-- The forced `-s` is cheap: ~1.0× on a single stream, ~2× with eight concurrent readers. Metadata
-  and small-file operations are unaffected (500 × 4 KiB writes: 0.51 s native vs 1.00 s JVM).
-- The `-march` gap was worth 11-13×, i.e. far more than the loop ever costs. It is a build flag
-  issue, not a runtime limitation.
-- With `-s` removed and `fuse_loop_mt` enabled (same 10 vCPU `linux/arm64` host, GraalVM CE 25.0.2,
-  `libfuse 3.16.2`, page cache dropped, 3 runs after warm-up):
-
-| workload / metric | native `-s` | native `fuse_loop_mt` | JVM `-s` | JVM `fuse_loop_mt` |
+| workload / metric | native `fuse_loop_mt` | native `-s` | JVM `fuse_loop_mt` | JVM `-s` |
 |---|---|---|---|---|
-| 64 MiB sequential read | 965 MiB/s | **959–1058 MiB/s** | 1411 MiB/s | 869–896 MiB/s |
-| 512 MiB, 8 readers in parallel | 926–937 MiB/s | **3933–3996 MiB/s (4.2×)** | 1417–1459 MiB/s | 4483–5135 MiB/s |
-| 256 MiB, 8 writers in parallel | 780 MiB/s | **1982 MiB/s (2.5×)** | 768 MiB/s | 2087 MiB/s |
-| peak RSS / threads | 85 MB / 7 | **102 MB / 17** | 402 MB / 32 | 474 MB / 42 |
+| `--version`, cold | **8.3 ms** | 8.3 ms | 431.4 ms | 431.4 ms |
+| mount ready | **0.50 s** | 0.50 s | 2.52 s | 2.13 s |
+| FUSE `1×64 MiB` seq read | **466.4 MiB/s** (1.50 cores) | 334.2 MiB/s (0.91 cores) | 390.0 MiB/s (1.97 cores) | 523.1 MiB/s (1.04 cores) |
+| FUSE `8×64 MiB` par read | **770.1 MiB/s** (2.35 cores) | 379.7 MiB/s (0.99 cores) | 1111.8 MiB/s (2.18 cores) | 581.5 MiB/s (1.03 cores) |
+| FUSE `8×32 MiB` par write | **690.7 MiB/s** (2.41 cores) | 332.2 MiB/s (1.00 cores) | 475.6 MiB/s (2.38 cores) | 429.9 MiB/s (1.68 cores) |
+| FUSE peak RSS (`VmHWM`) / threads | **134 MiB** / 16 | 126 MiB / 6 | 473 MiB / 33 | 391 MiB / 23 |
+| WebDAV `8×64 MiB` par GET | **566.1 MiB/s** (124 MiB) | — | 932.0 MiB/s (368 MiB) | — |
 
-### On a small real server (3 vCPU, Ampere Neoverse-N1, historical `-s` baseline)
+### 3. Linux `aarch64` container on Apple M1 Max — 10 vCPU, 15.7 GiB RAM (`-march=armv8.1-a+aes`)
 
-Native images get picked for machines that have little to spare, so the numbers were re-measured
-on a 3 vCPU / 16 GiB Oracle A1 instance (Ampere Altra, `aes` + `pmull`), with the JVM build as a
-control. Same vault, same 256 MiB file, page cache dropped, median of five runs after warm-up:
+| workload / metric | native `fuse_loop_mt` | native `-s` | JVM `fuse_loop_mt` | JVM `-s` |
+|---|---|---|---|---|
+| `--version`, cold | **2.9 ms** | 2.9 ms | 199.5 ms | 199.5 ms |
+| mount ready | **0.25 s** | 0.29 s | 0.78 s | 0.84 s |
+| FUSE `1×64 MiB` seq read | **1129.8 MiB/s** (1.27 cores) | 984.1 MiB/s (0.97 cores) | 1194.8 MiB/s (2.29 cores) | 1421.7 MiB/s (0.93 cores) |
+| FUSE `8×64 MiB` par read | **4065.0 MiB/s** (5.16 cores) | 938.3 MiB/s (1.01 cores) | 4372.0 MiB/s (4.55 cores) | 1398.1 MiB/s (1.04 cores) |
+| FUSE `8×32 MiB` par write | **2089.6 MiB/s** (3.67 cores) | 757.4 MiB/s (1.01 cores) | 1654.4 MiB/s (5.20 cores) | 1006.7 MiB/s (1.26 cores) |
+| FUSE peak RSS (`VmHWM`) / threads | **153 MiB** / 18 | 128 MiB / 7 | 497 MiB / 43 | 463 MiB / 31 |
+| WebDAV `8×64 MiB` par GET | **4225.9 MiB/s** (128 MiB) | — | 5423.7 MiB/s (395 MiB) | — |
 
-| workload / metric | native `-s` | JVM, `fuse_loop_mt` | JVM, `-s` |
-|---|---|---|---|
-| sequential read | 417 MB/s | 749-815 MB/s | 651 MB/s |
-| 8 readers in parallel | 415 MB/s | 686-907 MB/s | 503 MB/s |
-| cores used, 8 readers | **0.96** | 2.25 | 1.49 |
-| peak RSS | **136 MB** | 336 MB | 336 MB |
-| `--version`, cold | 0.01 s | 0.91 s | 0.80 s |
-| mount ready | 1.1 s | 2.3 s | 2.4 s |
-| threads while mounted | 6 | 33 | 23 |
+Key takeaways:
 
-Two things stand out:
-
-- The native binary **never exceeds one core**. Eight concurrent readers still average 0.96 cores,
-  and idle CPU is exactly zero (the loop blocks in `poll`), so on a three-core box it can occupy at
-  most a third of the machine and leaves the rest to other services. Peak RSS stayed at 136 MB even
-  after writing 3000 small files and re-reading the directory - nothing grows over time.
-- Per-core crypto throughput is lower than HotSpot's on this core: 417 MB/s per core against about
-  690 MB/s. The binary does contain `aese`/`aesmc`/`pmull` (210/195/69 instructions), so AES is
-  hardware-accelerated; the gap sits in the GCM driver, which HotSpot intrinsifies further than
-  GraalVM does on AArch64. On Apple silicon the two builds landed within 5% of each other, so this
-  is a server-core effect rather than a general property.
-
-Net effect on such a machine: about half the throughput of the JVM build, in exchange for a third
-of the cores, 40% of the memory and near-instant start-up.
+- **Multithreaded FUSE scales across all three hosts**: removing `-s` lifted parallel FUSE read by
+  1.5× on the 2-vCPU Xeon (to 92% of JVM), 2.0× on the 3-vCPU Neoverse-N1, and 4.3× on the 10-vCPU
+  Apple Silicon VM (to 93% of JVM), while **parallel FUSE write beat JVM MT on all three hosts**
+  (+16% on Xeon, +45% on Neoverse-N1, +26% on M1 Max).
+- **Peak RSS and startup**: 52–69× faster cold `--version`, 3–8× faster mount ready, and 2.9–3.5×
+  smaller peak RSS (121–153 MiB vs 349–497 MiB).
+- **Remaining read gap on Neoverse-N1**: Native MT reaches 69% of JVM MT parallel read (770 vs
+  1112 MiB/s) at comparable CPU usage (2.35 vs 2.18 cores) because GraalVM CE 25 registers separate
+  `CounterModeAES` and `GHASHProcessBlocks` stubs rather than HotSpot C2's stitched AArch64 AES-GCM
+  intrinsic.
 
 ## Known limitations
 
@@ -255,11 +266,13 @@ of the cores, 40% of the memory and near-instant start-up.
 - Per-core AArch64 AES-GCM throughput trails HotSpot C2 because GraalVM CE 25 registers separate
   `CounterModeAES` and `GHASHProcessBlocks` stubs rather than HotSpot's stitched AES-GCM intrinsic,
   and GraalVM CE uses single-threaded Serial GC without PGO.
-- The image is 45–60 MB, ~8 MB of which exists only to make the optional FUSE path reachable.
+- The image is 59–62 MB, ~8 MB of which exists only to make the optional FUSE path reachable.
   Dropping the jfuse reachability entries yields a ~37 MB binary that can do everything except
   FUSE.
 - Native Image still keeps the `java.security` providers, so the binary is not hardened
   against memory forensics in the way a Rust implementation could be; decrypted data lives in
   ordinary heap. That limitation is inherited from the Java design, not introduced by AOT.
 - The image is bound to the platform and CPU baseline it was built for (Linux x86_64 or aarch64
-  here); other platforms need their own build host, and a `+aes` binary needs an ARMv8.1+ core.
+  here); other platforms need their own build host, a `+aes` binary needs an ARMv8.1+ core with
+  crypto extensions, and a `haswell` binary needs an x86-64-v3 + AES-NI/PCLMUL CPU (Intel Haswell /
+  AMD Excavator or newer).
