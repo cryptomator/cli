@@ -74,8 +74,9 @@ instead: build-time initialization hygiene, SPI registration, and reachability m
    classpath. Contents are the merged output of
    three `native-image-agent` runs (`list-mounters`, `create`, `unlock` over WebDAV, `unlock`
    over FUSE) plus hand-written entries: logback `NopStatusListener`, 264 Caffeine cache classes
-   with their `FACTORY` field, jfuse generated bindings, and 14 upcall / 16 downcall foreign
-   descriptors.
+   with their `FACTORY` field, jfuse generated bindings, and 19 upcall / 22 downcall foreign
+   descriptors (including `libfuse >= 3.12` multithreaded loop configuration and macOS/Windows
+   jfuse signatures).
 
 ## Problems solved, in order of appearance
 
@@ -89,13 +90,16 @@ instead: build-time initialization hygiene, SPI registration, and reachability m
 | `MissingReflectionRegistrationError` on `SI.FACTORY` | Caffeine reads the static `FACTORY` field reflectively | Add `fields: [{name: FACTORY}]` for those classes |
 | `NoSuchMethodException: ...fuse_operations$access$Function.apply(MemorySegment, int)` | jfuse's generated callback interfaces were not reachable for `invokeInterface` linkage | Register the `org.cryptomator.jfuse.*` classes with `allDeclaredMethods` |
 | `MissingForeignRegistrationError: Cannot perform downcall with leaf type (long,long,int)int` | Foreign descriptors must be declared explicitly in Native Image until the API stabilises | Collect them with `native-image-agent` on the JVM and merge into `reachability-metadata.json` |
+| FUSE mount hangs in kernel `D` state on first access without `-s` | On `libfuse >= 3.12`, `FuseMountImpl.loop()` calls `fuse_loop_cfg_create` (`() -> void*`) and `fuse_loop_cfg_set_clone_fd`/`fuse_loop_cfg_set_max_threads` (`(void*, jint) -> void`). Missing those downcall descriptors threw `MissingForeignRegistrationError` inside `Fuse`'s `ExecutorService` `FutureTask` after `fuse_mount()` had already mounted `/dev/fuse`, leaving `jfuse_mount_probe` blocked in kernel `D` state with no log output | Register the missing downcall descriptors in `reachability-metadata.json`; remove the forced `-s` workaround |
+| `MalformedURLException: Accessing a URL protocol that was not enabled` (`http`) on WebDAV `unlock` | `webdav-nio-adapter`'s `AbstractMountBuilder` validates `volumeId` and loopback host via `new URL("http", ...)` and Native Image disables the `http` URL stream handler by default | Pass `--enable-url-protocols=http` to `native-image` in `build_native.sh` |
 
 Build flags used:
 
 ```bash
 native-image -cp <fat-jar> -o <binary> -J-Xmx2600m -O2 -march=armv8.1-a+aes \
   -H:+UnlockExperimentalVMOptions -H:+ForeignAPISupport \
-  -H:+ReportExceptionStackTraces --enable-native-access=ALL-UNNAMED \
+  -H:+ReportExceptionStackTraces --enable-url-protocols=http \
+  --enable-native-access=ALL-UNNAMED \
   --initialize-at-build-time=org.cryptomator.cli.LazyCryptoFileSystemProvider \
   org.cryptomator.cli.CryptomatorCli
 ```
@@ -137,25 +141,43 @@ image.
   `ls`, `mkdir`, `write`, read-back and graceful unmount all succeed. The JVM build behaves
   identically in the same container.
 
-### Native-image FUSE fix: forced single-threaded loop
+### Native-image multithreaded FUSE (`fuse_loop_mt`)
 
-GraalVM Native Image cannot service libfuse upcalls from the native threads created by
-libfuse's multithreaded event loop (`fuse_loop_mt`). The mount point is established, but the
-first filesystem operation (`ls`/`readdir`) hangs forever in kernel D state and no log output
-is produced — the Java upcall stub never returns. This is a Substrate-VM limitation with
-upcalls originating from arbitrary native pthreads (HotSpot handles this fine), reproducible
-with both native-image 25.0.2 and 25.0.5.1, and is **not** present in the JVM build.
+Earlier revisions worked around a mount-time hang by prepending `-s` (single-threaded loop) in
+`MountSetup.prepareMountBuilder`, attributing the hang to SubstrateVM not supporting FFM upcalls
+from native pthreads. Inspection of GraalVM 25's `LowLevelUpcallStub` and `jfuse`'s
+`FuseMountImpl.loop()` shows that was a misdiagnosis:
 
-`MountSetup.prepareMountBuilder` therefore prepends the `-s` flag (libfuse single-threaded
-loop) automatically when running in a native image with any jfuse-based mounter — every mount
-provider shipped by `fuse-nio-adapter` lives in `org.cryptomator.frontend.fuse.mount` and
-selects its loop the same way (`fuse_loop_mt` unless `-s` is in the mount flags), on libfuse
-(Linux), macFUSE and FUSE-T (macOS) and WinFsp (Windows) alike. This routes FUSE callbacks
-through the mounting Java thread, where the upcall works. WebDAV mounts never receive the flag,
-and the JVM build is untouched, so its default multithreaded loop stays in place.
+- GraalVM 25 already emits `CEntryPointEnterNode.attachThread(isolate, false, true)` in every FFM
+  upcall stub, so native pthreads created by `fuse_loop_mt` attach automatically as SubstrateVM
+  daemon threads (`System-0`, `System-1`, …) and run FUSE callbacks concurrently.
+- The hang occurred because `reachability-metadata.json` lacked the two downcall descriptors used
+  by `FuseMountImpl.loop()` on `libfuse >= 3.12`: `() -> void*` (`fuse_loop_cfg_create`) and
+  `(void*, jint) -> void` (`fuse_loop_cfg_set_clone_fd` / `fuse_loop_cfg_set_max_threads`).
+  `Fuse.mount()` calls `fuse_mount()` before submitting `FuseMount::loop` to its executor, so
+  `MissingForeignRegistrationError` was silently captured in the `FutureTask` while
+  `waitForMountingToComplete()` blocked in kernel `D` state on `stat("/jfuse_mount_probe")`.
 
-Only the Linux path could be exercised end to end here; the macOS and Windows branches are
-covered by the same code path but have not been verified on real hardware.
+With those foreign descriptors registered, `MountSetup` no longer forces `-s` and native images
+run `fuse_loop_mt` by default just like the JVM build (users can still pass `-mop -s` explicitly).
+
+Verified caveats for multithreaded FUSE in GraalVM 25:
+
+- **Foreign pthread detachment (`libfuse < 3.12`)**: SubstrateVM 25's `LowLevelUpcallStub` leaves
+  via `LeaveAction.Leave` and does not install a `pthread_key` destructor to detach exiting native
+  threads. On `libfuse >= 3.12` (Ubuntu 24.04 / Debian 12+ / RHEL 9+), `fuse_loop_cfg_create()`
+  defaults to `max_threads=10` and `max_idle_threads=-1` (idle workers are never destroyed until
+  unmount), so steady-state thread count and RSS stay flat (verified across 10 waves × 32 parallel
+  readers = 20 GiB read). On older `libfuse 3.2–3.11` (where idle workers above
+  `max_idle_threads` are destroyed), pass `-mop -s` or raise `max_idle_threads` if bursty
+  workloads churn threads.
+- **Shutdown warning (`Arena.ofShared`)**: `Fuse.close()` unmounts and destroys the FUSE session
+  cleanly before closing `fuseArena`, which logs `UnsupportedFeatureError: Support for
+  Arena.ofShared is not active`. Enabling `-H:+SharedArenaSupport` triggers a GraalVM 25.0.2
+  compiler NPE (`HIRBlock.isLoopHeader()` in `FuseImpl.readdir`), so the flag stays off until
+  GraalVM fixes that bug.
+- Only the Linux path was exercised end to end here; the macOS and Windows foreign descriptors are
+  registered from jfuse's bindings but have not been verified on real hardware.
 
 ### AArch64 needs `-march=...+aes`
 
@@ -183,11 +205,17 @@ Reading of this table:
   and small-file operations are unaffected (500 × 4 KiB writes: 0.51 s native vs 1.00 s JVM).
 - The `-march` gap was worth 11-13×, i.e. far more than the loop ever costs. It is a build flag
   issue, not a runtime limitation.
-- A native image can only use the cores it is given work for: with `-s` all FUSE requests are
-  serviced by one thread, so parallel readers see ~1 core of throughput where the JVM build's
-  multithreaded loop spreads them out.
+- With `-s` removed and `fuse_loop_mt` enabled (same 10 vCPU `linux/arm64` host, GraalVM CE 25.0.2,
+  `libfuse 3.16.2`, page cache dropped, 3 runs after warm-up):
 
-### On a small real server (3 vCPU, Ampere Neoverse-N1)
+| workload / metric | native `-s` | native `fuse_loop_mt` | JVM `-s` | JVM `fuse_loop_mt` |
+|---|---|---|---|---|
+| 64 MiB sequential read | 965 MiB/s | **959–1058 MiB/s** | 1411 MiB/s | 869–896 MiB/s |
+| 512 MiB, 8 readers in parallel | 926–937 MiB/s | **3933–3996 MiB/s (4.2×)** | 1417–1459 MiB/s | 4483–5135 MiB/s |
+| 256 MiB, 8 writers in parallel | 780 MiB/s | **1982 MiB/s (2.5×)** | 768 MiB/s | 2087 MiB/s |
+| peak RSS / threads | 85 MB / 7 | **102 MB / 17** | 402 MB / 32 | 474 MB / 42 |
+
+### On a small real server (3 vCPU, Ampere Neoverse-N1, historical `-s` baseline)
 
 Native images get picked for machines that have little to spare, so the numbers were re-measured
 on a 3 vCPU / 16 GiB Oracle A1 instance (Ampere Altra, `aes` + `pmull`), with the JVM build as a
@@ -220,10 +248,14 @@ of the cores, 40% of the memory and near-instant start-up.
 
 ## Known limitations
 
-- FUSE runs single-threaded in the native image (forced `-s`). Correctness is unaffected;
-  concurrent FUSE throughput tops out around one core's worth (~650 MB/s on Apple silicon,
-  ~420 MB/s on a Neoverse-N1 core) where the JVM build's multithreaded loop scales further.
-- The image is 45 MB, ~8 MB of which exists only to make the optional FUSE path reachable.
+- On `libfuse 3.2–3.11` (prior to `fuse_loop_cfg_create()`), idle FUSE worker pthreads are
+  destroyed above `max_idle_threads`, and SubstrateVM 25 does not automatically detach exiting
+  foreign pthreads after an FFM upcall. On `libfuse >= 3.12` workers are kept alive until unmount
+  (`max_idle_threads=-1` by default), avoiding thread churn.
+- Per-core AArch64 AES-GCM throughput trails HotSpot C2 because GraalVM CE 25 registers separate
+  `CounterModeAES` and `GHASHProcessBlocks` stubs rather than HotSpot's stitched AES-GCM intrinsic,
+  and GraalVM CE uses single-threaded Serial GC without PGO.
+- The image is 45–60 MB, ~8 MB of which exists only to make the optional FUSE path reachable.
   Dropping the jfuse reachability entries yields a ~37 MB binary that can do everything except
   FUSE.
 - Native Image still keeps the `java.security` providers, so the binary is not hardened

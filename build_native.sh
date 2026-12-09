@@ -57,6 +57,7 @@ CMD+=(
   -H:+UnlockExperimentalVMOptions
   -H:+ForeignAPISupport
   -H:+ReportExceptionStackTraces
+  --enable-url-protocols=http
   --enable-native-access=ALL-UNNAMED
   --initialize-at-build-time=org.cryptomator.cli.LazyCryptoFileSystemProvider
   "${MAIN_CLASS}"

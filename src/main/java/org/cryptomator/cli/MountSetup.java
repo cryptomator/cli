@@ -70,23 +70,13 @@ public class MountSetup {
                 //TODO: case READ_ONLY -> builder.setReadOnly(vaultSettings.usesReadOnlyMode.get());
                 case MOUNT_FLAGS -> {
                     specifiedMOPs.put(MOUNT_FLAGS, false);
-                    String flags;
                     if (mountOptions.isEmpty()) {
-                        flags = mountService.getDefaultMountFlags();
+                        var defaultFlags = mountService.getDefaultMountFlags();
+                        LOG.debug("Using default mount options {}", defaultFlags);
+                        builder.setMountFlags(defaultFlags);
                     } else {
-                        flags = String.join(" ", mountOptions);
+                        builder.setMountFlags(String.join(" ", mountOptions));
                     }
-                    // GraalVM native image cannot service libfuse upcalls from the native threads
-                    // created by libfuse's multithreaded event loop (fuse_loop_mt): the callbacks
-                    // hang and every FUSE operation deadlocks. Force libfuse's single-threaded
-                    // loop (-s) so upcalls run on the mounting Java thread. JVM builds are unaffected.
-                    // This applies to every jfuse-based mounter: libfuse (Linux), macFUSE and
-                    // FUSE-T (macOS) as well as WinFsp (Windows) all dispatch upcalls the same way.
-                    if (isNativeImage() && isJfuseBasedMounter()) {
-                        flags = "-s " + flags;
-                    }
-                    LOG.debug("Using default mount options {}", flags);
-                    builder.setMountFlags(flags);
                 }
                 case VOLUME_ID -> {
                     builder.setVolumeId(volumeId);
@@ -138,15 +128,5 @@ public class MountSetup {
         }
         LOG.debug("Mounting vault using {} to {}.", mountService.displayName(), mountPoint.isPresent() ? mountPoint.get() : "system chosen location");
         return builder.mount();
-    }
-
-    private boolean isNativeImage() {
-        return System.getProperty("org.graalvm.nativeimage.imagecode") != null;
-    }
-
-    private boolean isJfuseBasedMounter() {
-        // all providers shipped by fuse-nio-adapter live in this package
-        return mountService != null
-                && mountService.getClass().getName().startsWith("org.cryptomator.frontend.fuse.mount.");
     }
 }
