@@ -166,12 +166,13 @@ Verified caveats for multithreaded FUSE in GraalVM 25:
 
 - **Foreign pthread detachment (`libfuse < 3.12`)**: SubstrateVM 25's `LowLevelUpcallStub` leaves
   via `LeaveAction.Leave` and does not install a `pthread_key` destructor to detach exiting native
-  threads. On `libfuse >= 3.12` (Ubuntu 24.04 / Debian 12+ / RHEL 9+), `fuse_loop_cfg_create()`
+  threads. On `libfuse >= 3.12` (e.g. Ubuntu 24.04 / Debian 12+), `fuse_loop_cfg_create()`
   defaults to `max_threads=10` and `max_idle_threads=-1` (idle workers are never destroyed until
   unmount), so steady-state thread count and RSS stay flat (verified across 10 waves × 32 parallel
-  readers = 20 GiB read). On older `libfuse 3.2–3.11` (where idle workers above
-  `max_idle_threads` are destroyed), pass `-mop -s` or raise `max_idle_threads` if bursty
-  workloads churn threads.
+  readers = 20 GiB read). On older `libfuse 3.2–3.11` (e.g. RHEL 9, which ships `fuse3-libs`
+  3.10.2), idle workers above `max_idle_threads` are destroyed; check your installed `libfuse`
+  version (for example via your package manager or `fusermount3 --version`) and pass `-mop -s` or
+  raise `max_idle_threads` if bursty workloads churn threads.
 - **Shutdown warning (`Arena.ofShared`)**: `Fuse.close()` unmounts and destroys the FUSE session
   cleanly before closing `fuseArena`, which logs `UnsupportedFeatureError: Support for
   Arena.ofShared is not active`. Enabling `-H:+SharedArenaSupport` triggers a GraalVM 25.0.2
@@ -259,10 +260,12 @@ Key takeaways:
 
 ## Known limitations
 
-- On `libfuse 3.2–3.11` (prior to `fuse_loop_cfg_create()`), idle FUSE worker pthreads are
-  destroyed above `max_idle_threads`, and SubstrateVM 25 does not automatically detach exiting
-  foreign pthreads after an FFM upcall. On `libfuse >= 3.12` workers are kept alive until unmount
-  (`max_idle_threads=-1` by default), avoiding thread churn.
+- On `libfuse 3.2–3.11` (prior to `fuse_loop_cfg_create()`, e.g. RHEL 9's `fuse3-libs` 3.10.2),
+  idle FUSE worker pthreads are destroyed above `max_idle_threads`, and SubstrateVM 25 does not
+  automatically detach exiting foreign pthreads after an FFM upcall. Check your installed `libfuse`
+  version (via your package manager or `fusermount3 --version`) and pass `-mop -s` or raise
+  `max_idle_threads` on `< 3.12` hosts with bursty thread churn. On `libfuse >= 3.12` workers are
+  kept alive until unmount (`max_idle_threads=-1` by default), avoiding thread churn.
 - Per-core AArch64 AES-GCM throughput trails HotSpot C2 because GraalVM CE 25 registers separate
   `CounterModeAES` and `GHASHProcessBlocks` stubs rather than HotSpot's stitched AES-GCM intrinsic,
   and GraalVM CE uses single-threaded Serial GC without PGO.
