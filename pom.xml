@@ -361,7 +361,7 @@
 										<argument>${project.basedir}/build_native.sh</argument>
 										<argument>${java.home}</argument>
 										<argument>${project.build.directory}/${project.artifactId}-${project.version}-native-bundle.jar</argument>
-										<argument>${project.build.directory}/${binaryName}</argument>
+										<argument>${project.build.directory}/native/${binaryName}</argument>
 										<argument>${mainClass}</argument>
 									</arguments>
 								</configuration>

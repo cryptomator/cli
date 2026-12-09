@@ -24,7 +24,9 @@ export PATH="$JAVA_HOME/bin:$PATH"
 ./target/cryptomator-cli --help
 ```
 
-Output: `target/cryptomator-cli`, a single ~45 MB executable with no JVM dependency.
+Output: `target/cryptomator-cli` in that historical revision (`target/native/cryptomator-cli`
+on this branch so it does not collide with the `jpackage` app-image directory
+`target/cryptomator-cli`), a single ~45 MB executable with no JVM dependency.
 The intermediate fat jar is `target/cli-0.7.0-SNAPSHOT-native-bundle.jar`.
 
 Runtime requirements for the produced binary are the same as for the JVM build, minus the JVM:
@@ -50,9 +52,10 @@ instead: build-time initialization hygiene, SPI registration, and reachability m
    - exec plugin now uses `${java.home}/bin/java` instead of `java`; otherwise annotation
      processing for picocli runs on whatever JDK is first on `PATH`.
    - new `native` profile: `maven-shade-plugin` produces a fat jar, then `exec` invokes
-     `build_native.sh`. Shade filters out `module-info.class`, signatures, and – for the
-     `org.cryptomator:cryptofs` artifact only – the `java.nio.file.spi.FileSystemProvider`
-     service file.
+     `build_native.sh` to write the native executable to `target/native/cryptomator-cli`
+     (separate from the `jpackage` app-image directory `target/cryptomator-cli`). Shade filters
+     out `module-info.class`, signatures, and – for the `org.cryptomator:cryptofs` artifact
+     only – the `java.nio.file.spi.FileSystemProvider` service file.
 2. `build_native.sh` – thin wrapper around `native-image` with the flags the image needs
    (see below).
 3. `org.cryptomator.cli.LazyCryptoFileSystemProvider` (new) – a `FileSystemProvider` shell for
@@ -66,8 +69,9 @@ instead: build-time initialization hygiene, SPI registration, and reachability m
 5. `CryptomatorCli` – the `static` block that configures logging moved above the `LOG` field,
    so the logger is created after the appender configuration exists.
 6. `src/main/resources/META-INF/native-image/org.cryptomator/cli/reachability-metadata.json.gz.b64`
-   – a base64-wrapped gzip of `reachability-metadata.json`; `build_native.sh` unwraps it next to
-   the bundle and adds that directory to the image classpath. Contents are the merged output of
+   – a base64-wrapped gzip of `reachability-metadata.json`; `build_native.sh` unwraps it beside
+   the output binary (`target/native/native-metadata`) and adds that directory to the image
+   classpath. Contents are the merged output of
    three `native-image-agent` runs (`list-mounters`, `create`, `unlock` over WebDAV, `unlock`
    over FUSE) plus hand-written entries: logback `NopStatusListener`, 264 Caffeine cache classes
    with their `FACTORY` field, jfuse generated bindings, and 14 upcall / 16 downcall foreign
@@ -158,7 +162,8 @@ covered by the same code path but have not been verified on real hardware.
 The default AArch64 target of native-image is `armv8.1-a`, which does **not** imply the crypto
 extensions. Without them AES/GCM falls back to a software implementation and the binary moves
 data at ~42 MB/s while pinning one core, instead of ~550 MB/s. `build_native.sh` therefore adds
-`-march=armv8.1-a+aes` on AArch64 (override with `NATIVE_MARCH=`). `+aes` is supported by every
+`-march=armv8.1-a+aes` on AArch64 (override with e.g. `NATIVE_MARCH=armv8.1-a`, or set
+`NATIVE_MARCH=` to omit `-march` and use `native-image`'s default). `+aes` is supported by every
 ARMv8.1+ server core; `NATIVE_MARCH=native` is faster still but ties the binary to the build
 host's CPU. On AMD64 nothing changes: the default `x86-64-v3` already enables AES-NI/PCLMUL.
 
