@@ -8,7 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The changelog starts with version 0.6.2.
 Changes to prior versions can be found on the [Github release page](https://github.com/cryptomator/cli/releases).
 
-## [Unreleased]
+## [Unreleased](https://github.com/cryptomator/cli/compare/0.6.2...HEAD)
+
+### Added
+
+* Command `create` to create a new vault with default settings ([#101](https://github.com/cryptomator/cli/pull/101))
 
 ### Changed
 
@@ -20,11 +24,15 @@ Changes to prior versions can be found on the [Github release page](https://gith
 * Update org.fusesource.jansi:jansi from 2.4.1 to 2.4.3
 * Update build JDK from 24.0.0+36 to 27.0.1.1+4 (Zulu instead of Temurin on macOS x64)
 
+### Fixed
+
+* An empty password file causes a meaningful error message instead of an `IndexOutOfBoundsException`
+
 ### Security
 
 * Fix deserialization vulnerabilities CVE-2026-9828 and CVE-2026-10532 in logback
 
-## [0.6.2] - 2025-04-10
+## [0.6.2](https://github.com/cryptomator/cli/releases/tag/0.6.2) - 2025-04-10
 
 ### Changed
 
