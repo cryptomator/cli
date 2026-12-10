@@ -5,7 +5,6 @@
 --verbose
 --type app-image
 --runtime-image target/runtime
---input target/libs
 --module-path target/mods
 --module org.cryptomator.cli/org.cryptomator.cli.CryptomatorCli
 --dest target

@@ -13,7 +13,7 @@ Changes to prior versions can be found on the [Github release page](https://gith
 ### Changed
 
 * Update org.cryptomator:cryptofs from 2.8.0 to 2.12.1
-* Update org.cryptomator:webdav-nio-adapter from 2.0.10 to 3.0.3
+* Update org.cryptomator:webdav-nio-adapter from 2.0.10 to 4.0.0-beta1
 * Update org.cryptomator:fuse-nio-adapter from 5.0.5 to 7.0.1
 * Update org.slf4j:slf4j-api from 2.0.17 to 2.0.20
 * Update ch.qos.logback:logback-* from 1.5.18 to 1.6.8

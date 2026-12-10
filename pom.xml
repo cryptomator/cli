@@ -13,15 +13,11 @@
 		<project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
 		<jdk.version>27</jdk.version>
 
-		<!--jpackage stuff -->
-		<!-- Group IDs of jars that need to stay on the class path for now
-		 remove them, as soon they got modularized or support is dropped (i.e., WebDAV) -->
-		<nonModularGroupIds>org.ow2.asm,org.apache.jackrabbit,org.apache.httpcomponents</nonModularGroupIds>
 		<mainClass>org.cryptomator.cli.CryptomatorCli</mainClass>
 
 		<!-- runtime dependencies -->
 		<cryptofs.version>2.12.1</cryptofs.version>
-		<webdav-nio.version>3.0.3</webdav-nio.version>
+		<webdav-nio.version>4.0.0-beta1</webdav-nio.version>
 		<fuse-nio.version>7.0.1</fuse-nio.version>
 		<integrations-api.version>1.10.1</integrations-api.version>
 		<jansi.version>2.4.3</jansi.version>
@@ -181,7 +177,6 @@
 				<artifactId>maven-dependency-plugin</artifactId>
 				<version>${maven-dependency.version}</version>
 				<executions>
-					<!-- sort jars into two buckets (classpath and modulepath).  -->
 					<execution>
 						<id>copy-mods</id>
 						<phase>prepare-package</phase>
@@ -191,19 +186,6 @@
 						<configuration>
 							<includeScope>runtime</includeScope>
 							<outputDirectory>${project.build.directory}/mods</outputDirectory>
-							<excludeGroupIds>${nonModularGroupIds}</excludeGroupIds>
-						</configuration>
-					</execution>
-					<execution>
-						<id>copy-libs</id>
-						<phase>prepare-package</phase>
-						<goals>
-							<goal>copy-dependencies</goal>
-						</goals>
-						<configuration>
-							<includeScope>runtime</includeScope>
-							<outputDirectory>${project.build.directory}/libs</outputDirectory>
-							<includeGroupIds>${nonModularGroupIds}</includeGroupIds>
 						</configuration>
 					</execution>
 				</executions>
