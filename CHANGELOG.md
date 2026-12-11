@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The changelog starts with version 0.6.2.
 Changes to prior versions can be found on the [Github release page](https://github.com/cryptomator/cli/releases).
 
+## [Unreleased](https://github.com/cryptomator/cli/compare/0.7.0...HEAD)
+
+No changes yet.
+
+
 ## [0.7.0](https://github.com/cryptomator/cli/releases/tag/0.7.0) - 2026-12-11
 
 ### Added
@@ -31,6 +36,7 @@ Changes to prior versions can be found on the [Github release page](https://gith
 ### Security
 
 * Fix deserialization vulnerabilities CVE-2026-9828 and CVE-2026-10532 in logback
+
 
 ## [0.6.2](https://github.com/cryptomator/cli/releases/tag/0.6.2) - 2025-04-10
 
