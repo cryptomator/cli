@@ -87,10 +87,13 @@ jobs:
         with:
           java-version: ${{ env.JAVA_VERSION }}
           distribution: ${{ env.JAVA_DIST }}
+      # Maven runs via mvnw.cmd: Git Bash on the runner lacks unzip, so the bash mvnw falls back to the .tar.gz distribution, which fails the SHA-256 check of the .zip
       - name: Set version
-        run: ./mvnw versions:set -DnewVersion="${VERSION_NUM}${VERSION_SUFFIX}"
+        run: ./mvnw.cmd versions:set "-DnewVersion=${env:VERSION_NUM}${env:VERSION_SUFFIX}"
+        shell: pwsh
       - name: Run maven
-        run: ./mvnw -B clean package -DskipTests
+        run: ./mvnw.cmd -B clean package -DskipTests
+        shell: pwsh
       - name: Patch target dir
         run: |
           cp LICENSE.txt target
@@ -115,7 +118,8 @@ jobs:
         run: attrib -r target/cryptomator-cli/cryptomator-cli.exe
         shell: pwsh
       - name: Run integration tests against the app image
-        run: ./mvnw -B verify -DskipITs=false
+        run: ./mvnw.cmd -B verify "-DskipITs=false"
+        shell: pwsh
       - name: Extract jars with DLLs for Codesigning
         if: inputs.sign || github.event_name == 'schedule'
         shell: pwsh
