@@ -38,6 +38,23 @@ public class PasswordSource {
         throw new IllegalStateException("Passphrase source not specified, but required.");
     }
 
+    void confirmPassphrase() throws IOException {
+        // Don't confirm the passphrase if stdin is piped. Since JDK 22, System.console() also returns a non-null object for piped stdin, hence the additional isTerminal() check.
+        if (passphraseStdin == null || System.console() == null || !System.console().isTerminal()) {
+            return;
+        }
+        char[] confirmationInput = System.console().readPassword("Confirm passphrase: ");
+        if (confirmationInput == null) {
+            throw new PassphraseNotConfirmedException("Passphrase confirmation failed (EOF reached).");
+        }
+        try (Passphrase confirmationPassphrase = new Passphrase(confirmationInput)) {
+            System.out.println("\n");
+            if (!Arrays.equals(passphraseStdin, confirmationPassphrase.content)) {
+                throw new PassphraseNotConfirmedException("Passphrase does not match. Please try again.");
+            }
+        }
+    }
+
     private Passphrase readPassphraseFromEnvironment() {
         LOG.debug("Reading passphrase from env variable '{}'", passphraseEnvironmentVariable);
         var tmp = System.getenv(passphraseEnvironmentVariable);
@@ -61,8 +78,11 @@ public class PasswordSource {
             charWrapper = StandardCharsets.UTF_8.decode(ByteBuffer.wrap(fileContent));
             //strips newline, since most files on linux end with a new line
             var length = charWrapper.limit();
-            if(charWrapper.get(length - 1) == '\n') {
+            if(length > 0 && charWrapper.get(length - 1) == '\n') {
                length--;
+            }
+            if (length == 0) {
+                throw new ReadingFileFailedException("Password file is empty.");
             }
             char[] content = new char[length];
             charWrapper.get(content);
@@ -104,6 +124,12 @@ public class PasswordSource {
         ReadingEnvironmentVariableFailedException(String msg) {
             super(msg);
         }
+    }
+
+    static class PassphraseNotConfirmedException extends PasswordSourceException {
+      PassphraseNotConfirmedException(String msg) {
+        super(msg);
+      }
     }
 
     record Passphrase(char[] content) implements AutoCloseable {

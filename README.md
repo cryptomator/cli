@@ -25,7 +25,7 @@ Afterward, you can directly run Cryptomator-CLI by calling the binary from a ter
 > [!NOTE]
 > On macOS, the path to the binary is `cryptomator-cli.app/Contents/MacOS/cryptomator-cli`
 
-To unmount, send a SIGTERM signal to the process, e.g. by pressing CTRL+C (macOS: CMD+C) in the terminal.
+To unmount, send a SIGINT signal to the process, e.g. by pressing CTRL+C in the terminal.
 
 For a complete list of options, use the `--help` option.
 ```shell
@@ -106,6 +106,16 @@ fusermount -u /path/to/former/mountpoint
 ```
 
 For other OSs, there is no cleanup necessary.
+
+## Integration Tests
+
+The integration tests run against the packaged app image, i.e. they test the actual binary and not just the Java code. Hence, you first need to build the app image with the build script for your OS (e.g. `build_win.ps1`) and afterwards run:
+
+```shell
+./mvnw verify -DskipITs=false
+```
+
+If the app image is not located in the default output directory `target`, you can specify the path to the binary with `-Dcli.executable=/path/to/cryptomator-cli`.
 
 ## License
 

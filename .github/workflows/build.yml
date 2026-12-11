@@ -1,41 +1,25 @@
 name: Build
 
 on:
+  schedule:
+    - cron: '0 10 10 * *'
   push:
-  pull_request_target:
-    types: [labeled]
+  pull_request:
+
+permissions:
+  contents: read
 
 jobs:
-  build:
+  build-plain:
     name: Build and Test
     runs-on: ubuntu-latest
-    outputs:
-      artifactVersion: ${{ steps.setversion.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          java-version: '24'
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '27'
           distribution: 'temurin'
-      - name: Ensure to use tagged version
-        run: mvn versions:set --file ./pom.xml -DnewVersion=${GITHUB_REF##*/} # use shell parameter expansion to strip of 'refs/tags'
-        if: startsWith(github.ref, 'refs/tags/')
-      - name: Output project version
-        id: setversion
-        run: |
-          BUILD_VERSION=$(mvn help:evaluate "-Dexpression=project.version" -q -DforceStdout)
-          echo "version=${BUILD_VERSION}" >> "$GITHUB_OUTPUT"
       - name: Build and Test
-        run: mvn -B install
-      - name: Upload artifact cryptomator-cli-${{ steps.setversion.outputs.version }}.jar
-        uses: actions/upload-artifact@v4
-        with:
-          name: cryptomator-cli-${{ steps.setversion.outputs.version }}.jar
-          path: target/cryptomator-cli-*.jar
-      - name: Create release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          token: ${{ secrets.CRYPTOBOT_RELEASE_TOKEN }}
-          generate_release_notes: true
-          draft: true
+        run: ./mvnw -B verify
