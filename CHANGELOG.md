@@ -37,6 +37,7 @@ No changes yet.
 
 * Fix deserialization vulnerabilities CVE-2026-9828 and CVE-2026-10532 in logback
 
+
 ## [0.6.2](https://github.com/cryptomator/cli/releases/tag/0.6.2) - 2025-04-10
 
 ### Changed
