@@ -1,5 +1,5 @@
 <project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-		 xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+			 xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
 	<modelVersion>4.0.0</modelVersion>
 	<groupId>org.cryptomator</groupId>
 	<artifactId>cli</artifactId>
@@ -40,6 +40,10 @@
 		<maven-exec.version>3.8.0</maven-exec.version>
 		<maven-surefire.version>3.6.1</maven-surefire.version>
 		<maven-failsafe.version>3.6.1</maven-failsafe.version>
+
+		<!-- native image -->
+		<maven-shade.version>3.6.0</maven-shade.version>
+		<binaryName>cryptomator-cli</binaryName>
 	</properties>
 
 	<licenses>
@@ -229,7 +233,7 @@
 					</execution>
 				</executions>
 				<configuration>
-					<executable>java</executable>
+					<executable>${java.home}/bin/java</executable>
 					<arguments>
 						<argument>-Dpicocli.autocomplete.systemExitOnError</argument>
 						<argument>-cp</argument>
@@ -264,4 +268,90 @@
 			</plugin-->
 		</plugins>
 	</build>
+
+	<profiles>
+		<!-- GraalVM Native Image build: ./mvnw -Pnative package -->
+		<profile>
+			<id>native</id>
+			<build>
+				<plugins>
+					<plugin>
+						<groupId>org.apache.maven.plugins</groupId>
+						<artifactId>maven-shade-plugin</artifactId>
+						<version>${maven-shade.version}</version>
+						<executions>
+							<execution>
+								<id>native-bundle</id>
+								<phase>package</phase>
+								<goals>
+									<goal>shade</goal>
+								</goals>
+								<configuration>
+									<shadedArtifactAttached>true</shadedArtifactAttached>
+									<shadedClassifierName>native-bundle</shadedClassifierName>
+									<createDependencyReducedPom>false</createDependencyReducedPom>
+									<filters>
+										<filter>
+											<artifact>*:*</artifact>
+											<excludes>
+												<exclude>module-info.class</exclude>
+												<exclude>META-INF/versions/*/module-info.class</exclude>
+												<exclude>META-INF/*.SF</exclude>
+												<exclude>META-INF/*.DSA</exclude>
+												<exclude>META-INF/*.RSA</exclude>
+												<!-- triggers build-time logback init and the "System.out was changed" error -->
+												<exclude>META-INF/services/ch.qos.logback.classic.spi.Configurator</exclude>
+											</excludes>
+										</filter>
+										<filter>
+											<!--
+											  The Cryptomator provider is registered via LazyCryptoFileSystemProvider (see there):
+											  a provider instantiated during image building would carry a build-time seeded SecureRandom.
+											-->
+											<artifact>org.cryptomator:cryptofs</artifact>
+											<excludes>
+												<exclude>META-INF/services/java.nio.file.spi.FileSystemProvider</exclude>
+											</excludes>
+										</filter>
+									</filters>
+									<transformers>
+										<transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+										<transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+											<mainClass>${mainClass}</mainClass>
+										</transformer>
+									</transformers>
+								</configuration>
+							</execution>
+						</executions>
+					</plugin>
+					<plugin>
+						<groupId>org.codehaus.mojo</groupId>
+						<artifactId>exec-maven-plugin</artifactId>
+						<version>${maven-exec.version}</version>
+						<executions>
+							<execution>
+								<id>native-image</id>
+								<phase>package</phase>
+								<goals>
+									<goal>exec</goal>
+								</goals>
+								<configuration>
+									<!-- invoked through bash: a checkout may not preserve the executable bit -->
+									<executable>bash</executable>
+									<workingDirectory>${project.build.directory}</workingDirectory>
+									<arguments>
+										<argument>${project.basedir}/build_native.sh</argument>
+										<argument>${java.home}</argument>
+										<argument>${project.build.directory}/${project.artifactId}-${project.version}-native-bundle.jar</argument>
+										<argument>${project.build.directory}/native/${binaryName}</argument>
+										<argument>${mainClass}</argument>
+									</arguments>
+								</configuration>
+							</execution>
+						</executions>
+					</plugin>
+				</plugins>
+			</build>
+		</profile>
+	</profiles>
 </project>

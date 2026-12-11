@@ -15,11 +15,14 @@ import picocli.CommandLine.RunLast;
         subcommands = {Create.class, Unlock.class, ListMounters.class, CommandLine.HelpCommand.class})
 public class CryptomatorCli {
 
-    private static final Logger LOG = LoggerFactory.getLogger(CryptomatorCli.class);
-
     static {
         System.getProperties().putIfAbsent("org.cryptomator.cli.version", "SNAPSHOT");
+        // must run before the first logger is created, otherwise logback auto-configures itself with
+        // its reflection-based fallback inside the native image and prints status noise to stdout
+        LogbackConfigurator.ensureConfigured();
     }
+
+    private static final Logger LOG = LoggerFactory.getLogger(CryptomatorCli.class);
 
     @Mixin
     LoggingMixin loggingMixin;
