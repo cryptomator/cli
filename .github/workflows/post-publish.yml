@@ -36,3 +36,43 @@ jobs:
           token: ${{ secrets.CRYPTOBOT_RELEASE_TOKEN }}
           files: |
             ${{ env.ARCHIVE_NAME }}.asc
+
+  update-scoop-manifest:
+    name: Update Scoop manifest
+    runs-on: ubuntu-latest
+    if: ${{ !github.event.release.prerelease }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 #v4.3.1
+        with:
+          ref: develop
+          token: ${{ secrets.CRYPTOBOT_RELEASE_TOKEN }}
+      - name: Download Windows zip and update Scoop manifest
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          ASSET_NAME="cryptomator-cli-${RELEASE_TAG}-win-x64.zip"
+          DOWNLOAD_URL="https://github.com/cryptomator/cli/releases/download/${RELEASE_TAG}/${ASSET_NAME}"
+          curl --silent --show-error --fail --location "${DOWNLOAD_URL}" --output "${ASSET_NAME}"
+          SHA256=$(sha256sum "${ASSET_NAME}" | awk '{print $1}')
+          rm -f "${ASSET_NAME}"
+          jq --arg version "${RELEASE_TAG}" \
+             --arg url "${DOWNLOAD_URL}" \
+             --arg hash "${SHA256}" \
+             '.version = $version | .architecture."64bit".url = $url | .architecture."64bit".hash = $hash' \
+             bucket/cryptomator-cli.json > bucket/cryptomator-cli.json.tmp
+          mv bucket/cryptomator-cli.json.tmp bucket/cryptomator-cli.json
+      - name: Commit and push updated Scoop manifest
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet bucket/cryptomator-cli.json; then
+            echo "Scoop manifest is already up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add bucket/cryptomator-cli.json
+          git commit -m "chore: update scoop manifest to ${RELEASE_TAG}"
+          git push origin develop
