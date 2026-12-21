@@ -141,8 +141,6 @@ jobs:
         working-directory: target
         env:
           PROVISIONING_PROFILE_BASE64: ${{ secrets.MACOS_PROVISIONING_PROFILE_BASE64 }}
-      - name: Run integration tests against the app image
-        run: ./mvnw -B verify -DskipITs=false
       - name: Install codesign certificate
         run: |
           # create variables
@@ -194,6 +192,14 @@ jobs:
           CODESIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
           TEAM_IDENTIFIER: ${{ secrets.MACOS_TEAM_IDENTIFIER }}
         working-directory: target
+        # the keychain allows any process to use the signing key, so remove it before running third-party build code
+      - name: Remove codesign certificate
+        run: |
+          security delete-keychain $RUNNER_TEMP/codesign.keychain-db
+          rm -f $RUNNER_TEMP/codesign.p12
+        # run after codesigning, so the tests launch the app as it ships: signed, with its entitlements and embedded provisioning profile
+      - name: Run integration tests against the signed app image
+        run: ./mvnw -B verify -DskipITs=false
         # ditto must be used, see https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution#Build-a-zip-archive
       - name: Zip binary for notarization
         if: inputs.notarize || github.event_name == 'schedule'
