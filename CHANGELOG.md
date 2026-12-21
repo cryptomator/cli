@@ -12,7 +12,7 @@ Changes to prior versions can be found on the [Github release page](https://gith
 
 ### Fixed
 
-* macOS app is killed at launch ([#114](https://github.com/cryptomator/cli/issues/114))
+* macOS app is killed at launch ([#114](https://github.com/cryptomator/cli/issues/114), [#115](https://github.com/cryptomator/cli/pull/115))
 
 
 ## [0.7.0](https://github.com/cryptomator/cli/releases/tag/0.7.0) - 2026-12-11
